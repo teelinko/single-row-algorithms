@@ -6,15 +6,13 @@ from typing import Callable
 
 from sympy import Symbol, integrate, Matrix, zeros
 
-from touropt.single_row.core.base import (
-    delete_self_loops, get_required_arcs, patch_two_subtours, split_components)
-
 from ..core import (
     Arc,ArcDRPP, ArcSTSP, DrppRow, Request, 
     Route, RowTransition, Node, 
     SingleRowProblem, RowTransitions as RT, 
     calc_stsp_distance, create_problem, solve_empty_row, undo_steiner,
-    split_drpp_row, walk_distance)
+    split_drpp_row, walk_distance,
+    delete_self_loops, get_required_arcs, patch_two_subtours, split_components)
 
 from .gg64_tsp import (Job, step_P1, gg64_solve, calculate_beta, Beta)
 
