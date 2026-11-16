@@ -31,9 +31,9 @@ from .linear.single_row_algorithm import (convert_to_steiner_row,
     cost_matrix_stsp_no_diagonals)
 
 from drawsvg import Drawing
-# from .plotting.draw_single_row import plot_single_row_solution
-# from .plotting.draw_single_row import plot_single_row_solution2
-# from .plotting.draw_single_row import plot_single_row_problem
+from .plotting.draw_single_row import plot_single_row_solution
+from .plotting.draw_single_row import plot_single_row_solution2
+from .plotting.draw_single_row import plot_single_row_problem
 # from .plotting.single_row_print import pretty_print_route
 
 from .gg.gg64_tsp import Job, create_gilmore_gomory_matrix_from_jobs
@@ -53,6 +53,14 @@ from .gg.gg64_tsp import total_cost
 # from .gg.single_row_gg_kabadi import SingleRowKabadi
 
 # from .gg.gg_data import plot_patching_graph
+
+
+from .input.dynopt_base import DrppProblem, ProblemType
+from .input.dynopt_converter import Converter
+from .input.dynopt_base import TourProblem
+from .input.tour_generator import TourGenerator
+
+
 
 class SingleRowAlgorithms:
     """ A class that provides static methods for solving
@@ -102,6 +110,7 @@ __all__ = [
     "convert_to_steiner_row", "undo_steiner_graph", "undo_steiner", 
     "cost_matrix_drpp", "cost_matrix_stsp_no_diagonals", 
     "get_start", "get_end", "get_required_arcs",
-    "Drawing", "plot_single_row_solution", "plot_single_row_solution2", 
-    "plot_single_row_problem", "pretty_print_route"
+    "Drawing", 
+    #"plot_single_row_solution", "plot_single_row_solution2", 
+    #"plot_single_row_problem", "pretty_print_route"
 ]
