@@ -30,7 +30,7 @@ def create_loop_jobs(drpp_row : DrppRow, start : Node) -> list[Job]:
     """Generate GG jobs for NtoN or StoS transitions."""
     a1,a2 = drpp_row.a1_col, drpp_row.a2_col
     req_nodes = drpp_row.required_nodes()
-    assert len(req_nodes) >= 1
+    assert len(req_nodes) >= 1, f"Expected at least one required node, got {len(req_nodes)}"
 
     a1_all = all([node.head() == 1 for node in req_nodes])
     a2_all = all([node.head() == 2 for node in req_nodes])

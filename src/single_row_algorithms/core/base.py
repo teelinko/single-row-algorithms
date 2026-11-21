@@ -664,8 +664,16 @@ def solve_no_patch(drpp_row : DrppRow,
                    ) -> Route:
     """ May not be as fast as possible """
     drpp_a1, drpp_a2 = split_drpp_row(drpp_row)
-    sol_a1 = sol_func(drpp_a1, RowTransitions.NtoN())
-    sol_a2 = sol_func(drpp_a2, RowTransitions.StoS())
+
+    if drpp_a1.required_nodes() == []:
+        sol_a1 = Route([], 0)
+    else:
+        sol_a1 = sol_func(drpp_a1, RowTransitions.NtoN())
+
+    if drpp_a2.required_nodes() == []:
+        sol_a2 = Route([], 0)
+    else:
+        sol_a2 = sol_func(drpp_a2, RowTransitions.StoS())
     arcs = sol_a1.arcs + sol_a2.arcs
     return Route(arcs, sol_a1.cost + sol_a2.cost)
 

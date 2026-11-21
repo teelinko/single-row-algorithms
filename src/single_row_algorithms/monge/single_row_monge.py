@@ -73,6 +73,10 @@ def solve_monge_tour(
     
     comp = number_connected_components(arcs_monge)
 
+    # if tr == RT.Balanced():
+    #     if is_single_loop(arcs_monge):
+    #         comp = 2
+
     if comp == 1:
         return Route(arcs_monge, walk_distance(arcs_monge))        
     elif comp == 2:
