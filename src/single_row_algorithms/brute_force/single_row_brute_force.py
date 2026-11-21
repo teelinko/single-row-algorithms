@@ -9,7 +9,7 @@ from ..core import (ArcSTSP, DrppRow, SteinerRow, walk_distance,
     calc_stsp_distance, gams_name, Node,
     Route, RowTransition, solve_empty_row,
     RowTransitions as RT,
-    split_drpp_row)
+    split_drpp_row, all_the_same_head)
 
 from ..linear.single_row_algorithm import convert_to_steiner_row, undo_steiner_graph
 
@@ -61,13 +61,14 @@ def steiner_atsp_bruteforce(
 
 def generate_steiner_digraph(drpp_row : DrppRow, 
                              tr : RowTransition) -> DiGraph:
+    assert tr != RT.Balanced()
     stsp_row = convert_to_steiner_row(drpp_row)
     arcs = [(gams_name(arc.x), gams_name(arc.y), arc.distance) 
             for arc in stsp_row.arcs]
     a1 = gams_name(drpp_row.a1())
     a2 = gams_name(drpp_row.a2())
     k = tr.visits
-    if tr == RT.NtoN() or tr == RT.Balanced():
+    if tr == RT.NtoN():
         arcs.extend([('v0', a1, 0), (a1, 'v0', 0)])
 
     elif tr == RT.StoS():
@@ -83,7 +84,7 @@ def generate_steiner_digraph(drpp_row : DrppRow,
         for i in range(1, k):
             arcs.extend([(f'dummy{i}', a1, 0), (a2, f'dummy{i}', 0)])        
     else: 
-        raise ValueError("Unknown transition type")
+        raise ValueError(f"Unknown transition type: {tr}")
     D = DiGraph()
     D.add_weighted_edges_from(arcs)
     return D
@@ -133,6 +134,7 @@ def solve_drpp_base(drpp_row : DrppRow, tr : RowTransition) ->  list[Route]:
     D_without_dummies = create_D_without_dummies(D_stsp, tr.visits)
     start = 'v0'
     required_nodes = {start} | {gams_name(node) for node in drpp_row.required_nodes()}
+
     for i in range(1, tr.visits):
         required_nodes.add(f'dummy{i}')
 
@@ -169,6 +171,16 @@ def solve_drpp_patch(drpp_row : DrppRow) -> list[Route]:
 
     return [Route(split_arcs, split_cost)]
 
+def solve_balanced(drpp_row : DrppRow, solver) -> list[Route]:
+    nodes = drpp_row.required_nodes()
+    if all_the_same_head(nodes, drpp_row.a1()):
+        return solver(drpp_row, RT.StoS())
+    elif all_the_same_head(nodes, drpp_row.a2()):
+        return solver(drpp_row, RT.NtoN())
+    else:
+        # NtoN or StoS could be chosen here
+        return solver(drpp_row, RT.NtoN()) 
+
 def solve_drpp(drpp_row : DrppRow, tr : RowTransition) -> list[Route]:
     k = tr.visits
     if tr == RT.NtoN(): return solve_drpp_base(drpp_row, tr)
@@ -176,7 +188,7 @@ def solve_drpp(drpp_row : DrppRow, tr : RowTransition) -> list[Route]:
     elif tr == RT.NtoS(k): return solve_drpp_base(drpp_row, tr)
     elif tr == RT.StoN(k): return solve_drpp_base(drpp_row, tr)
     elif tr == RT.Patch(): return solve_drpp_patch(drpp_row)
-    elif tr == RT.Balanced(): return solve_drpp_base(drpp_row, tr)
+    elif tr == RT.Balanced(): return solve_balanced(drpp_row, solve_drpp_base)
     else:
         raise ValueError(f"Unknown transition type {tr}")
 

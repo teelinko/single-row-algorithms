@@ -154,7 +154,8 @@ class RowTransitions:
     @staticmethod
     def Balanced() -> RowTransition: # row_tr6
         """ [0,0] balanced """
-        return RowTransition(0,0, RowTravel.Balanced, 1)
+        # Balanced transition requires 2 visits, from a1 to a2 and later back
+        return RowTransition(0,0, RowTravel.Balanced, 2)
     
     @staticmethod
     def Skip() -> RowTransition:
@@ -172,12 +173,15 @@ class RowTransitions:
         for k in range(1,visits+1):
             ret.append( RowTransitions.StoN(k) )
             ret.append( RowTransitions.NtoS(k) )        
-        return ret    
+        return ret  
+
+     
 
 @dataclass(frozen=True)  
 class DrppRow: # DRPP_Digraph
     """ Digraph D = (nodes, arcs, cols) """
-    nodes : list[Node]    
+    nodes : list[Node]  
+    """ The list of nodes in the row, always in order from a1 to a2 """  
     arcs : list[ArcDRPP]   
     cols : int            
 
@@ -417,6 +421,41 @@ def number_connected_components(arcs : list[Arc]) -> int:
     for arc in arcs: G.add_edge( arc.x.col, arc.y.col )
     return nx.number_connected_components(G)
 
+def number_connected_components_fast(arcs: list[Arc]) -> int:
+    """Union-Find with path compression + union by size.
+    Much faster than building a networkx.Graph for single-row inputs.
+    parent[v] < 0  => v is a root, size = -parent[v]
+    parent[v] >= 0 => v's parent is column parent[v]
+    """
+    if not arcs:
+        return 0
+
+    parent: dict[int, int] = {}
+
+    def find(x: int) -> int:
+        root = x
+        while parent[root] >= 0:
+            root = parent[root]
+        # path compression (two-pass, iterative)
+        while x != root:
+            parent[x], x = root, parent[x]
+        return root
+
+    for arc in arcs:
+        x, y = arc.x.col, arc.y.col
+        if x not in parent:
+            parent[x] = -1
+        if y not in parent:
+            parent[y] = -1
+        rx, ry = find(x), find(y)
+        if rx != ry:
+            if parent[rx] > parent[ry]:   # rx smaller ⇒ swap
+                rx, ry = ry, rx
+            parent[rx] += parent[ry]
+            parent[ry] = rx
+
+    return sum(1 for v in parent.values() if v < 0)   
+
 def is_a1(node : Node) -> bool:
     return node.type == Request.A1 or \
             node.type == Request.S1 or \
@@ -619,3 +658,26 @@ def split_drpp_row(drpp_row : DrppRow) -> tuple[DrppRow, DrppRow]:
     drpp_a2 = create_drpp_row(a2_nodes, drpp_row.cols)
 
     return drpp_a1, drpp_a2
+
+def solve_no_patch(drpp_row : DrppRow, 
+                   sol_func :Callable[[DrppRow, RowTransition], Route]
+                   ) -> Route:
+    """ May not be as fast as possible """
+    drpp_a1, drpp_a2 = split_drpp_row(drpp_row)
+    sol_a1 = sol_func(drpp_a1, RowTransitions.NtoN())
+    sol_a2 = sol_func(drpp_a2, RowTransitions.StoS())
+    arcs = sol_a1.arcs + sol_a2.arcs
+    return Route(arcs, sol_a1.cost + sol_a2.cost)
+
+def solve_balanced(drpp_row : DrppRow, 
+                   sol_func :Callable[[DrppRow, RowTransition], Route]
+                   ) -> Route:
+    nodes = drpp_row.required_nodes()
+    if all_the_same_head(nodes, drpp_row.a1()):
+        return sol_func(drpp_row, RowTransitions.StoS())
+    elif all_the_same_head(nodes, drpp_row.a2()):
+        return sol_func(drpp_row, RowTransitions.NtoN())
+    else:
+        # NtoN or StoS could be chosen here
+        return sol_func(drpp_row, RowTransitions.NtoN())  
+

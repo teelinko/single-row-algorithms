@@ -3,18 +3,20 @@
 The GG single-row algorithm,
 """
 from typing import Callable
-
 from sympy import Symbol, integrate, Matrix, zeros
+from sympy.combinatorics import Permutation
 
 from ..core import (
     Arc,ArcDRPP, ArcSTSP, DrppRow, Request, 
     Route, RowTransition, Node, 
     SingleRowProblem, RowTransitions as RT, 
     calc_stsp_distance, create_problem, solve_empty_row, undo_steiner,
-    split_drpp_row, walk_distance,
-    delete_self_loops, get_required_arcs, patch_two_subtours, split_components)
+    split_drpp_row, walk_distance,all_the_same_head,
+    solve_no_patch, solve_balanced)
 
-from .gg64_tsp import (Job, step_P1, gg64_solve, calculate_beta, Beta)
+from .gg64_tsp import (Job, step_P1, gg64_solve, gg64_solve0, calculate_beta, Beta)
+
+# GG single-row job creation
 
 def node_to_job(node : Node, a1_col : int, a2_col : int) -> Job:
     match node.type:
@@ -24,7 +26,8 @@ def node_to_job(node : Node, a1_col : int, a2_col : int) -> Job:
         case Request.R2: return Job(0, node.col, a2_col, node)
         case _: raise ValueError(f"Unknown type {node.type}")
 
-def GG_NtoN_or_StoS(drpp_row : DrppRow, start : Node) -> list[Job]:
+def create_loop_jobs(drpp_row : DrppRow, start : Node) -> list[Job]:
+    """Generate GG jobs for NtoN or StoS transitions."""
     a1,a2 = drpp_row.a1_col, drpp_row.a2_col
     req_nodes = drpp_row.required_nodes()
     assert len(req_nodes) >= 1
@@ -37,7 +40,8 @@ def GG_NtoN_or_StoS(drpp_row : DrppRow, start : Node) -> list[Job]:
     if a1_all and start.type == Request.A2: jobs.append( Job(0, a2, a2, start))
     return jobs # unindexed and unsorted
 
-def GG_k_visits(drpp_row: DrppRow, problem : SingleRowProblem) -> list[Job]:
+def create_k_path_jobs(drpp_row: DrppRow, problem : SingleRowProblem) -> list[Job]:
+    """ Generate GG jobs for k-visit transitions (k >= 1). """
     tr = problem.transition
     k = tr.visits
     assert k >= 1
@@ -53,6 +57,18 @@ def GG_k_visits(drpp_row: DrppRow, problem : SingleRowProblem) -> list[Job]:
         else: 
             raise ValueError(f"Unknown transition {tr}")
     return jobs
+
+def create_jobs_from_drpp_row(drpp_row : DrppRow, 
+                              problem : SingleRowProblem) -> list[Job]:
+    """ works for gg 1964 and kabadi 2002 
+        all the jobs have i = 0"""
+    k = problem.transition.visits
+    if problem.transition == RT.NtoN() or problem.transition == RT.StoS():
+        return create_loop_jobs(drpp_row, problem.start)
+    elif problem.transition == RT.NtoS(k) or problem.transition == RT.StoN(k):
+        return create_k_path_jobs(drpp_row, problem)
+    else:
+        raise NotImplementedError(f"Unknown transition: {problem.transition}")
 
 # used outside of gg64 tsp
 def create_gg_matrix_stsp(jobs : list[Job], cols) -> Matrix:
@@ -149,8 +165,21 @@ def get_block(rotated_tour0 : list[int],
     else: # block_start == block_end (no non-dummy jobs in this block)
         return [] # empty traversal
         
-# deepseek
-def convert_tour_to_arcs_k(tour0 : list[int], 
+def convert_block_to_arcs(block : list[int], table0 : list[Job], start : Node, end : Node, cols : int) -> list[ArcSTSP]:
+    ret = []
+    real_jobs = [table0[i] for i in block] 
+    prev : Node = start
+    for job in real_jobs:
+        assert isinstance(job.node, Node)
+        dist = calc_stsp_distance(prev, job.node, cols)
+        ret += undo_steiner(ArcSTSP(prev, job.node, dist), cols)
+        prev = job.node
+    dist = calc_stsp_distance(prev, end, cols)
+    ret += undo_steiner(ArcSTSP(prev, end, dist), cols)    
+    return ret
+
+# deepseek, refactored
+def convert_tour_to_arcs_k_visits(tour0 : list[int], 
                            table0 : list[Job], 
                            k : int,
                            start : Node, end : Node, 
@@ -163,123 +192,68 @@ def convert_tour_to_arcs_k(tour0 : list[int],
     dummies is one traversal of the row from `start` to `end`.
     """
     # determine which jobs are dummies based on the tour and the transition
-    is_dummy = build_is_dummy_by_tour(tour0, table0, drpp_row, transition)
-    dummy_pos = [i for i, value in enumerate(is_dummy) if value == True]
+    is_dummy_tour = build_is_dummy_by_tour(tour0, table0, drpp_row, transition)
+    dummy_pos = [i for i, value in enumerate(is_dummy_tour) if value == True]
     assert len(dummy_pos) == k
+
+    #print(f"Original tour: {tour0}")
+    #print(f"is_dummy_tour: {is_dummy_tour}")
 
     # rotate the tour so that the first dummy is at the beginning
     rotated_tour0    = rotate_list(tour0, dummy_pos[0])
-    rotated_is_dummy = rotate_list(is_dummy, dummy_pos[0])
+    rotated_is_dummy = rotate_list(is_dummy_tour, dummy_pos[0])
     rotated_dummy_pos = [i for i, value in enumerate(rotated_is_dummy) if value == True]
     assert len(rotated_dummy_pos) == k
+
+    #print(f"Rotated tour: {rotated_tour0}")
+    #print(f"Rotated is_dummy_tour: {rotated_is_dummy}")
 
     arcs_drpp = []
     for i in range(k):
         block = get_block(rotated_tour0, rotated_dummy_pos, i, k)
-        real_jobs = [table0[i] for i in block] 
-
-        prev : Node = start
-        for job in real_jobs:
-            assert isinstance(job.node, Node)
-            dist = calc_stsp_distance(prev, job.node, drpp_row.cols)
-            arcs_drpp += undo_steiner(ArcSTSP(prev, job.node, dist), drpp_row.cols)
-            prev = job.node
-        dist = calc_stsp_distance(prev, end, drpp_row.cols)
-        arcs_drpp += undo_steiner(ArcSTSP(prev, end, dist), drpp_row.cols)
+        #print(f"Block {i}: {block}")
+        arcs_drpp += convert_block_to_arcs(block, table0, start, end, drpp_row.cols)
 
     return arcs_drpp
-
-def create_jobs_from_drpp_row(drpp_row : DrppRow, 
-                              problem : SingleRowProblem) -> list[Job]:
-    """ works for gg 1964 and kabadi 2002 
-        all the jobs have i = 0"""
-    k = problem.transition.visits
-    if problem.transition == RT.NtoN() or \
-       problem.transition == RT.StoS():
-        return GG_NtoN_or_StoS(drpp_row, problem.start)
-    elif problem.transition == RT.NtoS(k) or \
-         problem.transition == RT.StoN(k):
-        return GG_k_visits(drpp_row, problem)
-    else:
-        raise NotImplementedError("Unknown transition type")
-
-def solve_gg_base_k(drpp_row : DrppRow, transition : RowTransition) -> Route:
-    k = transition.visits
-    assert k >= 2
-
-    if drpp_row.is_empty():
-        return solve_empty_row(drpp_row, transition)
-
-    problem = create_problem(drpp_row, transition)
-
-    jobs = create_jobs_from_drpp_row(drpp_row, problem)
-    
-    # Sort by b once, then build the matrix from the sorted list so that
-    # matrix indices match the indices used by `phi`.
-    table0  = step_P1(jobs)
-    is_dummy = build_is_dummy(table0, drpp_row, transition)
-
-    matrix = create_gg_matrix_stsp_k_visits(
-        table0, problem.start, problem.end, drpp_row.cols, is_dummy)
-
-    beta_calc = make_beta_from_matrix(matrix)
-
-    # `solve` internally calls step_P1 again on `jobs`, producing the same
-    # `table`, so indices in `phi` match the matrix indices.
-    tour = gg64_solve(jobs, beta_calc, None)  # type: ignore
-    tour0 : list[int] = tour.full_cyclic_form[0]
-
-    arcs = convert_tour_to_arcs_k(
-        tour0, table0, k,
-        problem.start, problem.end, drpp_row, transition)
-
-    cost = walk_distance(arcs)
-    return Route(arcs, cost)
 
 ##########################################
 
 def make_beta_from_jobs(
-        start: Node,
-        end:   Node,
-        cols:  int,
-        is_dummy: list[bool]) -> Callable:
+        start: Node, end:   Node, 
+        cols:  int, is_dummy: list[bool]) -> Callable:
     """
     Beta calculator derived directly from job distances, without
     materialising the full cost matrix.
 
-        c_phi(<i,i+1>) = c[i, phi(i+1)] + c[i+1, phi(i)]
-                       - c[i, phi(i)]   - c[i+1, phi(i+1)]
+        c_phi(<i,i+1>) = c[i, phi(i+1)] + c[i+1, phi(i)] - c[i, phi(i)]   - c[i+1, phi(i+1)]
 
     `is_dummy[k]` tells whether the k-th entry of the (step_P1-sorted)
     table is a dummy job, exactly as in `create_gg_matrix_stsp_k_visits`.
     """
-    def cst(table: list[Job], a: int, b: int) -> float:
+    def cost(table: list[Job], i: int, j: int) -> float:
         # matches create_gg_matrix_stsp_k_visits[i, j]
-        if not is_dummy[a] and not is_dummy[b]:   # real -> real
-            return calc_stsp_distance(table[a].node, table[b].node, cols) # type: ignore
-        elif not is_dummy[a]:                     # real -> dummy
-            return calc_stsp_distance(table[a].node, end, cols) # type: ignore
-        elif not is_dummy[b]:                     # dummy -> real
-            return calc_stsp_distance(start, table[b].node, cols) # type: ignore
+        if not is_dummy[i] and not is_dummy[j]:   # real -> real
+            return calc_stsp_distance(table[i].node, table[j].node, cols) # type: ignore
+        elif not is_dummy[i]:                     # real -> dummy
+            return calc_stsp_distance(table[i].node, end, cols) # type: ignore
+        elif not is_dummy[j]:                     # dummy -> real
+            return calc_stsp_distance(start, table[j].node, cols) # type: ignore
         else:                                     # dummy -> dummy
             return calc_stsp_distance(start, end, cols)
 
-    def calc_beta(table, phi, i, _int_func):
+    def calc_beta(table: list[Job], phi : Permutation, i: int, _int_func):
         j_i   = phi.array_form[i]
-        j_ip1 = phi.array_form[i + 1]
-        diff = (cst(table, i,     j_ip1)
-              + cst(table, i + 1, j_i)
-              - cst(table, i,     j_i)
-              - cst(table, i + 1, j_ip1))
+        j_i_plus_1 = phi.array_form[i + 1]
+        diff = (cost(table, i,     j_i_plus_1)
+              + cost(table, i + 1, j_i)
+              - cost(table, i,     j_i)
+              - cost(table, i + 1, j_i_plus_1))
         return Beta(i, int(diff))
     return calc_beta
 
 def solve_gg_base_k_nlogn(drpp_row : DrppRow, transition : RowTransition) -> Route:
     k = transition.visits
     assert k >= 2
-
-    if drpp_row.is_empty():
-        return solve_empty_row(drpp_row, transition)
 
     problem = create_problem(drpp_row, transition)
     jobs    = create_jobs_from_drpp_row(drpp_row, problem)
@@ -290,13 +264,13 @@ def solve_gg_base_k_nlogn(drpp_row : DrppRow, transition : RowTransition) -> Rou
     is_dummy = build_is_dummy(table0, drpp_row, transition)
 
     # beta_calc only needs distances – no matrix needed.
-    beta_calc = make_beta_from_jobs(
-        problem.start, problem.end, drpp_row.cols, is_dummy)
+    beta_func = make_beta_from_jobs(problem.start, problem.end, drpp_row.cols, is_dummy)
 
-    tour  = gg64_solve(jobs, beta_calc, None) # type: ignore
+    #tour  = gg64_solve(jobs, beta_calc, None) # type: ignore
+    tour  = gg64_solve0(table0, beta_func, None) # type: ignore
     tour0 = tour.full_cyclic_form[0]
 
-    arcs = convert_tour_to_arcs_k(
+    arcs = convert_tour_to_arcs_k_visits(
         tour0, table0, k,
         problem.start, problem.end, drpp_row, transition)
 
@@ -387,96 +361,34 @@ def my_integrate_slow(lb : int, ub : int):
 def my_integrate_fast(lb : int, ub : int):    
     return 2 * (ub - lb)
     
-def solve_gg_base_visits_1(drpp_row : DrppRow, transition : RowTransition) -> Route:
-    assert transition.visits == 1
-    if drpp_row.is_empty():
-        return solve_empty_row(drpp_row, transition)
+def solve_gg_base_visits_1(drpp_row : DrppRow, tr : RowTransition) -> Route:
+    assert tr.visits == 1
 
-    problem = create_problem(drpp_row, transition)
+    problem = create_problem(drpp_row, tr)
     jobs = create_jobs_from_drpp_row(drpp_row, problem)
     table0 = step_P1(jobs)
 
-    tour = gg64_solve(jobs, calculate_beta, my_integrate_fast)
+    #tour = gg64_solve(jobs, calculate_beta, my_integrate_fast)
+    tour = gg64_solve0(table0, calculate_beta, my_integrate_fast)
     tour0 : list[int] = tour.full_cyclic_form[0] # 0-based index
 
-    if transition == RT.NtoS(1):
+    if tr == RT.NtoS(1):
         arcs = _convert_tour_to_arcs_open_route(tour0, table0, 
                 problem, drpp_row.cols, 
                 start_col = 0, end_col = drpp_row.cols + 1)
         return Route(arcs, walk_distance(arcs))
     
-    elif transition == RT.StoN(1):
+    elif tr == RT.StoN(1):
          arcs = _convert_tour_to_arcs_open_route(tour0, table0, 
                  problem, drpp_row.cols,
                  start_col = drpp_row.cols + 1, end_col = 0)
          return Route(arcs, walk_distance(arcs))
     
-    elif transition == RT.NtoN() or transition == RT.StoS():
+    elif tr == RT.NtoN() or tr == RT.StoS():
         arcs = _convert_tour_to_arcs_closed_route(tour0, table0, drpp_row.cols)
         return Route(arcs, walk_distance(arcs))
     else:
-        raise ValueError(f"Unsupported transition: {transition}")
-
-def solve_gg_no_patch(drpp_row):
-    drpp_a1, drpp_a2 = split_drpp_row(drpp_row)
-    sol_a1 = solve_gg_base_visits_1(drpp_a1, RT.NtoN())
-    sol_a2 = solve_gg_base_visits_1(drpp_a2, RT.StoS())
-    arcs = sol_a1.arcs + sol_a2.arcs
-    return Route(arcs, sol_a1.cost + sol_a2.cost)
-
-# deepseek, modified
-def _join_balanced_tours(tour_a1 : Route, 
-                         tour_a2 : Route, 
-                         drpp_row : DrppRow) -> Route:
-    """
-    Merge two closed tours (a¹-tour and a²-tour) into a single closed
-    tour by exchanging one closing arc from each with the cross arcs
-    a¹→a² and a²→a¹.
-    """
-    arcs_drpp = list(tour_a1.arcs) + list(tour_a2.arcs)
-
-    # dummy hack
-    a1 = drpp_row.a1()
-    a2 = drpp_row.a2()
-    arcs_drpp += [Arc(a1, a1, 0)]
-    arcs_drpp += [Arc(a2, a2, 0)]            
-
-    # step 6 : patch the two unconnected subtours
-    comp1, comp2 = split_components(arcs_drpp)
-    required = get_required_arcs(drpp_row.nodes)
-    patched = patch_two_subtours(comp1, comp2, required)
-    distance = walk_distance(patched)  
-    patched = delete_self_loops(patched)
-    return Route(patched, distance)    
-
-# deepseek
-def solve_gg_balanced(drpp_row: DrppRow) -> Route:
-    """
-    Solve the balanced [0,0] transition.
-
-    Both head nodes a¹ and a² are visited and the two subtours are
-    connected for free.  We therefore:
-
-      1. Split the row into the a¹-side and the a²-side.
-      2. Solve each side independently with its natural closed
-         transition:  N→N  for the a¹-side,  S→S  for the a²-side.
-      3. Concatenate the two closed tours.  The natural a¹↔a² arcs of
-         the DRPP row provide the free join between the two subtours.
-
-    If only one side has requests, this reduces to (0,∅) or (∅,0)
-    on that side.
-    """
-    drpp_a1, drpp_a2 = split_drpp_row(drpp_row)
-
-    # Degenerate cases collapse to a single-sided transition.
-    if drpp_a1.is_empty() and drpp_a2.is_empty():
-        return solve_empty_row(drpp_row, RT.Balanced())
-
-    # Solve independently, then merge.
-    sol_a1 = solve_gg_base_visits_1(drpp_a1, RT.NtoN())
-    sol_a2 = solve_gg_base_visits_1(drpp_a2, RT.StoS())
-    ret = _join_balanced_tours(sol_a1, sol_a2, drpp_row)
-    return ret
+        raise ValueError(f"Unsupported transition: {tr}")
 
 class SingleRowGG:
     @staticmethod
@@ -484,16 +396,12 @@ class SingleRowGG:
         """ Gilmore Gomory 1964 version """
         if drpp_row.is_empty():
             return solve_empty_row(drpp_row, transition)
-        
         if transition == RT.Patch():
-            return solve_gg_no_patch(drpp_row)
-
+            return solve_no_patch(drpp_row, solve_gg_base_visits_1)
         if transition == RT.Balanced():
-            return solve_gg_balanced(drpp_row)
-        
+            return solve_balanced(drpp_row, solve_gg_base_visits_1)
         if transition.visits >= 2:
             return solve_gg_base_k_nlogn(drpp_row, transition)
-        
         if transition.visits == 1:
             return solve_gg_base_visits_1(drpp_row, transition)
 
@@ -547,3 +455,33 @@ class SingleRowGG:
 #     for _ in range(k):
 #         jobs.append(Job(0, a1, a2, start)) # from a¹ to a², start (a²)
 #     return jobs
+
+# def solve_gg_base_k_slow(drpp_row : DrppRow, transition : RowTransition) -> Route:
+#     k = transition.visits
+#     assert k >= 2
+
+#     problem = create_problem(drpp_row, transition)
+
+#     jobs = create_jobs_from_drpp_row(drpp_row, problem)
+    
+#     # Sort by b once, then build the matrix from the sorted list so that
+#     # matrix indices match the indices used by `phi`.
+#     table0  = step_P1(jobs)
+#     is_dummy = build_is_dummy(table0, drpp_row, transition)
+
+#     matrix = create_gg_matrix_stsp_k_visits(
+#         table0, problem.start, problem.end, drpp_row.cols, is_dummy)
+
+#     beta_calc = make_beta_from_matrix(matrix)
+
+#     # `solve` internally calls step_P1 again on `jobs`, producing the same
+#     # `table`, so indices in `phi` match the matrix indices.
+#     tour = gg64_solve(jobs, beta_calc, None)  # type: ignore
+#     tour0 : list[int] = tour.full_cyclic_form[0]
+
+#     arcs = convert_tour_to_arcs_k(
+#         tour0, table0, k,
+#         problem.start, problem.end, drpp_row, transition)
+
+#     cost = walk_distance(arcs)
+#     return Route(arcs, cost)

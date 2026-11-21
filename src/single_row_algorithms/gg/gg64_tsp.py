@@ -220,31 +220,32 @@ def step_T1_to_T4_fast(phi, table, R_edges):
     i_indexes = step_T2(group1)          # decreasing
     j_indexes = step_T3(group2)          # increasing
     pyramidal = i_indexes + j_indexes
-
     n = len(phi.array_form)
     p = list(phi.array_form) # p[i] = phi(i)
-
     for k in pyramidal:
         # tour_new(i) = tour_old(beta(i))  with beta = (k, k+1)
         # => swap p[k] and p[k+1]
         p[k], p[k + 1] = p[k + 1], p[k]
-
     return Permutation(p, size=n)
 
-def gg64_solve(input : list[Job], calc_beta : Callable, integrate_func : Callable) -> Permutation:
-    table0 = step_P1(input)
+def gg64_solve0(table0 : list[Job], calc_beta : Callable, integrate_func : Callable) -> Permutation:
+    """ step_P1(input) has already been applied to get table0 """
     temp0 = step_P2(table0)
     phi = step_P3(temp0)
     components = len(phi.full_cyclic_form)
     if components == 1:
         return phi
     else:
-        betas = step_P4(table0, phi, calc_beta, integrate_func)         
-        R_edges = step_S1_to_S3_fast(phi, betas)   
+        betas = step_P4(table0, phi, calc_beta, integrate_func)    
+        R_edges = step_S1_to_S3_fast(phi, betas)  
         tour0    = step_T1_to_T4_fast(phi, table0, R_edges)
         return tour0
+    
+def gg64_solve(input : list[Job], calc_beta : Callable, integrate_func : Callable) -> Permutation:
+    table0 = step_P1(input)
+    return gg64_solve0(table0, calc_beta, integrate_func)
 
-# matrix form shold not be used
+# matrix form should not be used
 def total_cost(perm0: Permutation, matrix0: Matrix) -> int:
     """ the total changeover cost, 0-based indexing """
     ret = 0

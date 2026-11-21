@@ -10,7 +10,7 @@ from ..core import (Arc, ArcDRPP, ArcSTSP, DrppRow,
     patch_two_subtours, solve_empty_row, split_components, 
     Arc, Route, SteinerRow, 
     RowTransition, RowTransitions,
-    calc_drpp_distance, calc_stsp_distance_arc, IntMatrix)
+    calc_drpp_distance, calc_stsp_distance_arc, IntMatrix, solve_balanced)
 
 type BoolMatrix = ndarray
 
@@ -184,9 +184,9 @@ def solve_optimal_tour_linear(drpp_row : DrppRow,
     # step 5 : count the number of connected components
     comp = number_connected_components( arcs_drpp )
 
-    if transition == RowTransitions.Balanced():
-        if is_single_loop(arcs_drpp):
-            comp = 2
+    # if transition == RowTransitions.Balanced():
+    #     if is_single_loop(arcs_drpp):
+    #         comp = 2
 
     if comp == 1:         
         arcs_drpp = delete_self_loops(arcs_drpp)          
@@ -217,5 +217,7 @@ class SingleRowAlgorithm:
                     transition : RowTransition) -> Route:
         if drpp_row.is_empty():
             return solve_empty_row(drpp_row, transition)
+        if transition == RowTransitions.Balanced():
+            return solve_balanced(drpp_row, solve_optimal_tour_linear)
         else:
             return solve_optimal_tour_linear(drpp_row, transition)

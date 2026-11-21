@@ -18,5 +18,5 @@ from .base import (ArcDRPP, Route, Arc, Node,
     SingleRowFunc, BalanceSet, calc_stsp_distance,
     undo_steiner,
     IntMatrix, split_drpp_row,
-    is_single_loop, walk_distance)
-
+    is_single_loop, walk_distance,
+    solve_no_patch, solve_balanced)
