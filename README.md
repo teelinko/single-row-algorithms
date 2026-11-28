@@ -1,1 +1,1 @@
-Companion code for The straddle carrier routing problem: exact single-row optimization algorithms.
+Companion code for The straddle carrier routing problem: Exact single-row optimization algorithms.
